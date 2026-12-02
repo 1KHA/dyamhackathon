@@ -180,7 +180,8 @@ export async function getRatedTeams(phaseId: string): Promise<RatedTeamSummary[]
       participants: { select: { isLeader: true, fullName: true, firstName: true, familyName: true } },
     },
   });
-  const collator = new Intl.Collator('ar');
+  // numeric: true keeps the "N - name" team names in 1, 2, 3 … 53 order instead of 1, 10, 11 … 2, 20.
+  const collator = new Intl.Collator('ar', { numeric: true });
   return teams
     .map((t) => {
       const leader = t.participants.find((p) => p.isLeader);
