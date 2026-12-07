@@ -215,7 +215,7 @@ export default function PublicVotePage() {
         <div className="relative mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
           <div className="flex items-center justify-between gap-4">
             <Image src="/logo2.png" alt="مياهثون" width={216} height={59} className="h-10 w-auto shrink-0" priority />
-            {/* Partner logos on the opposite side of the bar (left edge in RTL). Trimmed, downsized copies of public/inno_center/logo-02.png and logo-04.png (that folder is gitignored, so the served copies live in public/partners). */}
+            {/* Partner logos on the opposite side of the bar (left edge in RTL). Trimmed, downsized (320px tall) copies of the originals in public/inno_center: swic-logo.png from logo-02.png, swa-logo.png from SWA_Logo_White.png. */}
             <div className="flex shrink-0 items-center gap-3 sm:gap-5">
               <Image
                 src="/partners/swic-logo.png"
@@ -228,7 +228,7 @@ export default function PublicVotePage() {
               <Image
                 src="/partners/swa-logo.png"
                 alt="الهيئة السعودية للمياه"
-                width={403}
+                width={413}
                 height={320}
                 className="h-10 w-auto sm:h-14"
                 priority
