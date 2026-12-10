@@ -115,3 +115,4 @@ scripts/send-certificates.js
 scripts/send-team-messages.js
 new_req
 .claude
+public/card03

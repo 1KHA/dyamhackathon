@@ -12,17 +12,18 @@ import { Contact, Download, ImagePlus, Loader2, Share2, Trash2, User, UserRound 
 
 /**
  * "بطاقة المشارك" — a shareable card rendered in the browser on top of a base
- * artwork (8000×4500). Two designs share one form: المعسكر الحضوري
- * (public/card02, shown first) and المعسكر الرقمي (public/card). Nothing is
- * uploaded or stored: the photo, name, team and track live in this page only,
- * and the PNG is built with a canvas and downloaded/shared from the device.
+ * artwork. Three designs share one form: بطاقة الجناح (public/booth-card, shown
+ * first — the IDWS conference booth card; web copies of the public/card03 artwork, which is gitignored), المعسكر الحضوري (public/card02) and
+ * المعسكر الرقمي (public/card). Nothing is uploaded or stored: the photo, name,
+ * team and track live in this page only, and the PNG is built with a canvas
+ * and downloaded/shared from the device.
  *
- * Geometry below is measured on the base card (8000×4500 coordinate space)
- * and scaled to the canvas size at draw time. Both designs have the same
- * layout (circle, pill, name/team area), so only the images differ.
+ * Geometry below is measured on each base card in its own pixel space and
+ * scaled to the canvas size at draw time. The camp/digital cards share one
+ * layout (8000×4500: white circle, track pill, name/team under the circle);
+ * the booth card (7119×4458) has a rounded photo frame, a team pill and the
+ * booth number box.
  */
-const BASE_W = 8000;
-const BASE_H = 4500;
 /** Radius of the white circle as drawn in the artwork (the clip below sits just inside it). */
 const ARTWORK_CIRCLE_R = 940;
 
@@ -37,15 +38,32 @@ interface Silhouette {
 }
 
 interface CardDesign {
-  id: "camp" | "digital";
+  id: "booth" | "camp" | "digital";
   label: string;
   base: string;
   male: Silhouette;
   female: Silhouette;
   fileTag: string;
+  /** Artwork pixel size — the coordinate space of the geometry constants below. */
+  width: number;
+  height: number;
+  /** "circle": photo circle + track pill (camp/digital). "booth": rounded photo frame, team pill, booth number (card03). */
+  layout: "circle" | "booth";
 }
 
 const CARDS: CardDesign[] = [
+  {
+    id: "booth",
+    label: "الجناح",
+    base: "/booth-card/basecard.png",
+    // silhouettes are cut to the photo frame's own proportions (1262×1557 vs 1261×1571)
+    male: { src: "/booth-card/male.png" },
+    female: { src: "/booth-card/female.png" },
+    fileTag: "booth",
+    width: 7119,
+    height: 4458,
+    layout: "booth",
+  },
   {
     id: "camp",
     label: "المعسكر الحضوري",
@@ -54,6 +72,9 @@ const CARDS: CardDesign[] = [
     male: { src: "/card02/male.png", arc: { cx: 1057, cy: 1053, r: 943 } },
     female: { src: "/card/female.png", arc: { cx: 1189, cy: 1083, r: 943 } },
     fileTag: "camp",
+    width: 8000,
+    height: 4500,
+    layout: "circle",
   },
   {
     id: "digital",
@@ -62,6 +83,9 @@ const CARDS: CardDesign[] = [
     male: { src: "/card/male.png" },
     female: { src: "/card/female.png" },
     fileTag: "digital",
+    width: 8000,
+    height: 4500,
+    layout: "circle",
   },
 ];
 type CardId = CardDesign["id"];
@@ -69,11 +93,44 @@ type CardAssets = { base: HTMLImageElement; male: HTMLImageElement; female: HTML
 /** Output size: half of the artwork — 4000×2250 is plenty for social media. */
 const SCALE = 0.5;
 
+// ---- circle layout (camp / digital, 8000×4500) ----
 const CIRCLE = { cx: 1499, cy: 2067, r: 925 };
 const PILL = { cx: 4698, cy: 1233, maxWidth: 2150 }; // pill body: x 3506–5891, y 1102–1364
 const NAME = { cx: 1498, baseline: 3340, maxWidth: 2400, size: 260 }; // a bit lower/smaller than the sample: breathing room under the circle
 const TEAM = { cx: 1498, baseline: 3560, maxWidth: 2400, size: 170, color: "#58A8D8" };
 const FONT = '"IBM Plex Sans Arabic", "Segoe UI", Tahoma, Arial, sans-serif';
+
+// ---- booth layout (بطاقة الجناح, public/booth-card, 7119×4458) — measured on basecard.png ----
+/** White rounded frame on the left panel that holds the photo. */
+const BOOTH_PHOTO = { x: 946, y: 1260, w: 1261, h: 1571, r: 108 };
+/** Participant name: white, centred under the frame. */
+const BOOTH_NAME = { cx: 1576, baseline: 3145, maxWidth: 1180, size: 150 };
+/** Light-blue pill under the name (x 946–2207, y 3337–3628): team name in navy. */
+const BOOTH_TEAM = { cx: 1576, cy: 3482, maxWidth: 1100, size: 140, color: "#000C44" };
+/** The cyan-framed box on the right panel ("رقم الجناح"): two digits, cyan. */
+const BOOTH_NUMBER = { cx: 5372, cy: 2868, size: 450, color: "#00FFE8" };
+
+/** Rounded-rectangle path (roundRect is still missing from the es5 lib typings). */
+function roundedRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+
+/**
+ * Final-phase teams are stored as "7 - اسم الفريق" (see final team numbers).
+ * The number is the booth number on بطاقة الجناح ("07"), and the card shows the
+ * bare name. Any other team name is used as-is, with no booth number.
+ */
+function splitTeamNumber(raw: string): { number: string; name: string } {
+  const m = raw.trim().match(/^(\d{1,3})\s*[-–—]\s*(.+)$/);
+  if (!m) return { number: "", name: raw.trim() };
+  return { number: m[1].padStart(2, "0"), name: m[2].trim() };
+}
 
 type Track = (typeof CHALLENGES)[number];
 type Avatar = "male" | "female";
@@ -110,6 +167,7 @@ export default function ParticipantCardPage() {
   const [rendering, setRendering] = useState(false);
   const [name, setName] = useState("");
   const [teamName, setTeamName] = useState("");
+  const [boothNumber, setBoothNumber] = useState("");
   const [track, setTrack] = useState<Track | "">("");
   const [avatar, setAvatar] = useState<Avatar>("male");
   const [photo, setPhoto] = useState<HTMLImageElement | null>(null);
@@ -139,7 +197,9 @@ export default function ParticipantCardPage() {
         if (meRes.ok) {
           const me: Me = await meRes.json();
           setName((me.fullName && me.fullName !== "غير متوفر" ? me.fullName : "") || "");
-          setTeamName(me.team?.teamName || "");
+          const team = splitTeamNumber(me.team?.teamName || "");
+          setTeamName(team.name);
+          setBoothNumber(team.number);
           const t = me.team?.hackathonTrack;
           if (t && (CHALLENGES as readonly string[]).includes(t)) setTrack(t as Track);
           setAvatar(/أنثى|انثى|female/i.test(me.gender || "") ? "female" : "male");
@@ -169,11 +229,60 @@ export default function ParticipantCardPage() {
     if (!canvas || !a) return;
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
-    canvas.width = BASE_W * SCALE;
-    canvas.height = BASE_H * SCALE;
+    canvas.width = design.width * SCALE;
+    canvas.height = design.height * SCALE;
     ctx.setTransform(SCALE, 0, 0, SCALE, 0, 0); // draw in base-card coordinates
-    ctx.drawImage(a.base, 0, 0, BASE_W, BASE_H);
+    ctx.drawImage(a.base, 0, 0, design.width, design.height);
+    ctx.textAlign = "center";
+    ctx.textBaseline = "alphabetic";
+    ctx.direction = "rtl";
 
+    if (design.layout === "booth") {
+      // ---- بطاقة الجناح ----
+      const f = BOOTH_PHOTO;
+      ctx.save();
+      roundedRect(ctx, f.x, f.y, f.w, f.h, f.r);
+      ctx.clip();
+      if (photo) {
+        // cover-fit, centred in the frame
+        const s = Math.max(f.w / photo.width, f.h / photo.height);
+        const w = photo.width * s, h = photo.height * s;
+        ctx.drawImage(photo, f.x + (f.w - w) / 2, f.y + (f.h - h) / 2, w, h);
+      } else {
+        // silhouette fills the frame with the shoulders on its bottom edge
+        const img = avatar === "female" ? a.female : a.male;
+        const s = Math.max(f.w / img.width, f.h / img.height);
+        const w = img.width * s, h = img.height * s;
+        ctx.drawImage(img, f.x + (f.w - w) / 2, f.y + f.h - h, w, h);
+      }
+      ctx.restore();
+
+      const boothName = name.trim();
+      if (boothName) {
+        const size = fitFont(ctx, boothName, 700, BOOTH_NAME.size, BOOTH_NAME.maxWidth);
+        ctx.font = `700 ${size}px ${FONT}`;
+        ctx.fillStyle = "#ffffff";
+        ctx.fillText(boothName, BOOTH_NAME.cx, BOOTH_NAME.baseline);
+      }
+
+      const boothTeam = teamName.trim();
+      if (boothTeam) {
+        const size = fitFont(ctx, boothTeam, 700, BOOTH_TEAM.size, BOOTH_TEAM.maxWidth);
+        ctx.font = `700 ${size}px ${FONT}`;
+        ctx.fillStyle = BOOTH_TEAM.color;
+        ctx.fillText(boothTeam, BOOTH_TEAM.cx, BOOTH_TEAM.cy + size * 0.22); // optically centred in the pill
+      }
+
+      if (boothNumber) {
+        ctx.direction = "ltr";
+        ctx.font = `700 ${BOOTH_NUMBER.size}px ${FONT}`;
+        ctx.fillStyle = BOOTH_NUMBER.color;
+        ctx.fillText(boothNumber, BOOTH_NUMBER.cx, BOOTH_NUMBER.cy + BOOTH_NUMBER.size * 0.35); // digits centred in the box
+      }
+      return;
+    }
+
+    // ---- circle layout ----
     // Photo / default avatar, clipped to the white circle
     ctx.save();
     ctx.beginPath();
@@ -201,10 +310,6 @@ export default function ParticipantCardPage() {
     }
     ctx.restore();
 
-    ctx.textAlign = "center";
-    ctx.textBaseline = "alphabetic";
-    ctx.direction = "rtl";
-
     // Track — inside the gradient pill
     const trackText = track ? `مسار | ${track}` : "";
     if (trackText) {
@@ -231,7 +336,7 @@ export default function ParticipantCardPage() {
       ctx.fillStyle = TEAM.color;
       ctx.fillText(teamText, TEAM.cx, TEAM.baseline);
     }
-  }, [name, teamName, track, avatar, photo, design]);
+  }, [name, teamName, boothNumber, track, avatar, photo, design]);
 
   useEffect(() => { if (!loading && cardReady) draw(); }, [loading, cardReady, draw]);
 
@@ -310,7 +415,7 @@ export default function ParticipantCardPage() {
         </p>
       </div>
 
-      {/* design picker — the new card first; the form below is shared by both */}
+      {/* design picker — the newest card first; the form below is shared by all designs */}
       <div className="flex flex-wrap gap-2" role="tablist" aria-label="اختر البطاقة">
         {CARDS.map((c) => (
           <Button
@@ -340,15 +445,25 @@ export default function ParticipantCardPage() {
               <Label htmlFor="card-team">اسم الفريق</Label>
               <Input id="card-team" value={teamName} onChange={(e) => setTeamName(e.target.value)} placeholder="اسم فريقك" maxLength={60} />
             </div>
-            <div className="space-y-1">
-              <Label>المسار</Label>
-              <Select value={track} onValueChange={(v) => setTrack(v as Track)}>
-                <SelectTrigger><SelectValue placeholder="اختر المسار..." /></SelectTrigger>
-                <SelectContent dir="rtl" className="text-right">
-                  {CHALLENGES.map((c) => <SelectItem key={c} value={c}>{c}</SelectItem>)}
-                </SelectContent>
-              </Select>
-            </div>
+            {design.layout === "booth" ? (
+              <div className="space-y-1">
+                <Label htmlFor="card-booth">رقم الجناح</Label>
+                <Input id="card-booth" value={boothNumber} readOnly dir="ltr" className="bg-muted font-mono text-lg tracking-widest" />
+                <p className="text-xs text-muted-foreground">
+                  {boothNumber ? "يُؤخذ تلقائياً من رقم فريقك في المرحلة النهائية." : "لم يُحدَّد رقم جناح لفريقك بعد."}
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-1">
+                <Label>المسار</Label>
+                <Select value={track} onValueChange={(v) => setTrack(v as Track)}>
+                  <SelectTrigger><SelectValue placeholder="اختر المسار..." /></SelectTrigger>
+                  <SelectContent dir="rtl" className="text-right">
+                    {CHALLENGES.map((c) => <SelectItem key={c} value={c}>{c}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
             <div className="space-y-2">
               <Label htmlFor="card-photo">صورتك (اختياري)</Label>
               <div className="flex items-center gap-2">
